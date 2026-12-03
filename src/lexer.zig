@@ -228,13 +228,23 @@ pub const Lexer = struct {
         const start_pos = self.cursor;
         const c = self.advance().?;
 
-        // Identifiers and strings with prefixes (r, f, b)
+        // Identifiers and strings with prefixes (r, f, b, rf, rb, fr, br)
         if (std.ascii.isAlphabetic(c) or c == '_') {
-            // Check if string prefix e.g. r"...", f"...", b"..."
-            if ((c == 'r' or c == 'R' or c == 'f' or c == 'F' or c == 'b' or c == 'B') and
+            const c_low = std.ascii.toLower(c);
+            if ((c_low == 'r' or c_low == 'f' or c_low == 'b') and
                 (self.peek() == '"' or self.peek() == '\''))
             {
                 return self.scanString(start_pos, start_line, start_col);
+            }
+            if ((c_low == 'r' or c_low == 'f' or c_low == 'b') and self.peek() != null) {
+                const n_low = std.ascii.toLower(self.peek().?);
+                const valid_combo = (c_low == 'r' and (n_low == 'f' or n_low == 'b')) or
+                    (c_low == 'f' and n_low == 'r') or
+                    (c_low == 'b' and n_low == 'r');
+                if (valid_combo and (self.peekNext() == '"' or self.peekNext() == '\'')) {
+                    _ = self.advance();
+                    return self.scanString(start_pos, start_line, start_col);
+                }
             }
 
             while (self.peek()) |next_c| {
@@ -291,7 +301,10 @@ pub const Lexer = struct {
                 if (self.paren_depth > 0) self.paren_depth -= 1;
                 return Token{ .tag = .rbrace, .lexeme = "}", .line = start_line, .column = start_col };
             },
-            ':' => return Token{ .tag = .colon, .lexeme = ":", .line = start_line, .column = start_col },
+            ':' => {
+                if (self.match('=')) return Token{ .tag = .colon_equal, .lexeme = ":=", .line = start_line, .column = start_col };
+                return Token{ .tag = .colon, .lexeme = ":", .line = start_line, .column = start_col };
+            },
             ',' => return Token{ .tag = .comma, .lexeme = ",", .line = start_line, .column = start_col },
             '.' => {
                 if (self.peek()) |p| {
@@ -460,8 +473,14 @@ pub const Lexer = struct {
             } else break;
         }
 
+        var is_imag = false;
+        if (self.peek() == 'j' or self.peek() == 'J') {
+            is_imag = true;
+            _ = self.advance();
+        }
+
         return Token{
-            .tag = if (is_float) .float_lit else .int_lit,
+            .tag = if (is_imag) .imag_lit else if (is_float) .float_lit else .int_lit,
             .lexeme = self.source[start_pos..self.cursor],
             .line = start_line,
             .column = start_col,
@@ -470,10 +489,14 @@ pub const Lexer = struct {
 
     fn scanString(self: *Lexer, start_pos: usize, start_line: usize, start_col: usize) !Token {
         var is_fstring = false;
-        // Skip prefix (e.g. r, f, b)
+        var is_raw = false;
+        var is_bytes = false;
         var p = start_pos;
         while (p < self.cursor and (self.source[p] != '"' and self.source[p] != '\'')) {
-            if (self.source[p] == 'f' or self.source[p] == 'F') is_fstring = true;
+            const pc = std.ascii.toLower(self.source[p]);
+            if (pc == 'f') is_fstring = true;
+            if (pc == 'r') is_raw = true;
+            if (pc == 'b') is_bytes = true;
             p += 1;
         }
         if (p >= self.cursor) {
@@ -483,7 +506,6 @@ pub const Lexer = struct {
         const quote = self.source[self.cursor - 1];
         var is_triple = false;
 
-        // Check if triple quote
         if (self.peek() == quote and self.peekNext() == quote) {
             is_triple = true;
             _ = self.advance();
@@ -495,17 +517,36 @@ pub const Lexer = struct {
 
         while (self.peek()) |c| {
             if (escaped) {
-                switch (c) {
-                    'n' => try unescaped_buf.append(self.allocator, '\n'),
-                    't' => try unescaped_buf.append(self.allocator, '\t'),
-                    'r' => try unescaped_buf.append(self.allocator, '\r'),
-                    '\\' => try unescaped_buf.append(self.allocator, '\\'),
-                    '\'' => try unescaped_buf.append(self.allocator, '\''),
-                    '"' => try unescaped_buf.append(self.allocator, '"'),
-                    else => {
-                        try unescaped_buf.append(self.allocator, '\\');
-                        try unescaped_buf.append(self.allocator, c);
-                    },
+                if (is_raw) {
+                    try unescaped_buf.append(self.allocator, '\\');
+                    try unescaped_buf.append(self.allocator, c);
+                } else {
+                    switch (c) {
+                        'n' => try unescaped_buf.append(self.allocator, '\n'),
+                        't' => try unescaped_buf.append(self.allocator, '\t'),
+                        'r' => try unescaped_buf.append(self.allocator, '\r'),
+                        '\\' => try unescaped_buf.append(self.allocator, '\\'),
+                        '\'' => try unescaped_buf.append(self.allocator, '\''),
+                        '"' => try unescaped_buf.append(self.allocator, '"'),
+                        '0' => try unescaped_buf.append(self.allocator, 0),
+                        'x' => {
+                            if (self.cursor + 2 < self.source.len) {
+                                if (std.fmt.parseInt(u8, self.source[self.cursor + 1 .. self.cursor + 3], 16)) |hv| {
+                                    try unescaped_buf.append(self.allocator, hv);
+                                    _ = self.advance();
+                                    _ = self.advance();
+                                } else |_| {
+                                    try unescaped_buf.appendSlice(self.allocator, "\\x");
+                                }
+                            } else {
+                                try unescaped_buf.appendSlice(self.allocator, "\\x");
+                            }
+                        },
+                        else => {
+                            try unescaped_buf.append(self.allocator, '\\');
+                            try unescaped_buf.append(self.allocator, c);
+                        },
+                    }
                 }
                 escaped = false;
                 _ = self.advance();
@@ -539,8 +580,9 @@ pub const Lexer = struct {
             _ = self.advance();
         }
 
+        const tag: TokenType = if (is_fstring) .fstring_lit else if (is_bytes) .bytes_lit else .string_lit;
         return Token{
-            .tag = if (is_fstring) .fstring_lit else .string_lit,
+            .tag = tag,
             .lexeme = unescaped_buf.items,
             .line = start_line,
             .column = start_col,

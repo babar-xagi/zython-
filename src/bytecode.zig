@@ -18,6 +18,7 @@ pub const Opcode = enum(u8) {
     op_load_fast,
     op_store_fast,
     op_load_global,
+    op_load_global_own,
     op_store_global,
 
     // Superinstructions: Fast Register Access
@@ -97,12 +98,15 @@ pub const Opcode = enum(u8) {
     // Subscripts & Attributes
     op_get_subscript,
     op_set_subscript,
+    op_del_subscript,
     op_get_subscript_list,
     op_set_subscript_list,
     op_get_slice,
+    op_set_slice,
     op_get_attr,
     op_get_attr_cached,
     op_set_attr,
+    op_call_method,
 
     // Collections
     op_build_list,
@@ -116,6 +120,7 @@ pub const Opcode = enum(u8) {
     op_call,
     op_return,
     op_format_value,
+    op_format_value_spec,
     op_build_string,
     op_halt,
 };
@@ -140,6 +145,7 @@ pub const Chunk = struct {
     ic_entries: std.ArrayList(InlineCache),
     global_cache: [128]?Value = @splat(null),
     num_locals: u32 = 0,
+    has_loop: bool = false,
 
     pub fn init(allocator: Allocator) Chunk {
         return .{
@@ -169,6 +175,7 @@ pub const Chunk = struct {
     }
 
     pub inline fn addConstant(self: *Chunk, val: Value) !u24 {
+        val.markImmortal();
         // Linear scan for small deduplication of constants (strict type & value match)
         for (self.constants.items, 0..) |existing, i| {
             if (std.meta.activeTag(existing) == std.meta.activeTag(val) and existing.equals(val)) {

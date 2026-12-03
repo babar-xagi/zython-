@@ -2,3 +2,6 @@
 zig-out/
 zig-pkg/
 *.o
+target/
+__pycache__/
+*.pyc

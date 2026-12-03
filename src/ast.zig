@@ -43,8 +43,13 @@ pub const BoolOp = enum {
 };
 
 pub const Kwarg = struct {
-    name: []const u8,
+    name: ?[]const u8, // null => **dict unpack
     value: *Expr,
+};
+
+pub const CallArg = struct {
+    value: *Expr,
+    is_star: bool = false,
 };
 
 pub const SliceExpr = struct {
@@ -54,21 +59,58 @@ pub const SliceExpr = struct {
     is_index: bool,
 };
 
-pub const ListComp = struct {
-    elt: *Expr,
+pub const CompClause = struct {
     target: *Expr,
     iter: *Expr,
-    condition: ?*Expr,
+    conditions: []*Expr,
+};
+
+pub const ListComp = struct {
+    elt: *Expr,
+    clauses: []CompClause,
+};
+
+pub const DictComp = struct {
+    key: *Expr,
+    value: *Expr,
+    clauses: []CompClause,
+};
+
+pub const FStringPart = union(enum) {
+    literal: []const u8,
+    expr: struct {
+        node: *Expr,
+        spec: ?[]const u8 = null,
+    },
 };
 
 pub const FString = struct {
-    parts: []*Expr,
+    parts: []FStringPart,
 };
 
 pub const IdentExpr = struct {
     name: []const u8,
     slot_idx: u8 = 255,
     cached_val: ?Value = null,
+};
+
+pub const DictEntryAst = struct {
+    key: ?*Expr, // null => **mapping unpack
+    value: *Expr,
+};
+
+pub const MatchPattern = union(enum) {
+    wildcard,
+    capture: []const u8,
+    literal: Value,
+    sequence: []MatchPattern,
+    or_pat: []MatchPattern,
+};
+
+pub const MatchCase = struct {
+    pattern: MatchPattern,
+    guard: ?*Expr,
+    body: []Stmt,
 };
 
 pub const Expr = union(enum) {
@@ -78,7 +120,7 @@ pub const Expr = union(enum) {
     unary: struct { op: UnaryOp, expr: *Expr },
     compare: struct { left: *Expr, ops: []CompareOp, rights: []*Expr },
     bool_op: struct { op: BoolOp, values: []*Expr },
-    call: struct { callee: *Expr, args: []*Expr, kwargs: []Kwarg },
+    call: struct { callee: *Expr, args: []*Expr, arg_stars: []bool = &.{}, kwargs: []Kwarg },
     attribute: struct {
         value: *Expr,
         attr: []const u8,
@@ -89,13 +131,19 @@ pub const Expr = union(enum) {
     subscript: struct { value: *Expr, slice: *SliceExpr },
     list_expr: []*Expr,
     tuple_expr: []*Expr,
-    dict_expr: struct { keys: []*Expr, values: []*Expr },
+    dict_expr: struct { keys: []*Expr, values: []*Expr, entries: []DictEntryAst = &.{} },
     set_expr: []*Expr,
+    starred: *Expr,
     ternary: struct { if_val: *Expr, condition: *Expr, else_val: *Expr },
-    lambda: struct { params: [][]const u8, body: *Expr },
+    walrus: struct { name: []const u8, value: *Expr },
+    lambda: struct { params: []Param, body: *Expr },
     list_comp: ListComp,
+    set_comp: ListComp,
+    gen_expr: ListComp,
+    dict_comp: DictComp,
     f_string: FString,
     yield_expr: ?*Expr,
+    yield_from_expr: *Expr,
     await_expr: *Expr,
 };
 
@@ -104,6 +152,7 @@ pub const Param = struct {
     default: ?*Expr,
     is_vararg: bool,
     is_kwarg: bool,
+    is_kwonly: bool = false,
 };
 
 pub const ElifBranch = struct {
@@ -154,6 +203,7 @@ pub const Stmt = union(enum) {
         name: []const u8,
         bases: []*Expr,
         body: []Stmt,
+        decorators: []*Expr = &.{},
     },
     return_stmt: ?*Expr,
     break_stmt,
@@ -176,8 +226,14 @@ pub const Stmt = union(enum) {
         as_names: []?[]const u8,
     },
     global_stmt: [][]const u8,
+    nonlocal_stmt: [][]const u8,
+    del_stmt: []*Expr,
     assert_stmt: struct {
         condition: *Expr,
         message: ?*Expr,
+    },
+    match_stmt: struct {
+        subject: *Expr,
+        cases: []MatchCase,
     },
 };

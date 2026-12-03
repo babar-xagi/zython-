@@ -317,8 +317,8 @@ pub fn valueToPyObject(allocator: Allocator, val: Value) ?*PyObject {
         },
         .list => |l| {
             const list_obj = PyList_New(0) orelse return null;
-            for (l.items.items) |item| {
-                const item_obj = valueToPyObject(allocator, item);
+            for (0..l.len) |idx| {
+                const item_obj = valueToPyObject(allocator, l.get(idx));
                 _ = PyList_Append(list_obj, item_obj);
             }
             return list_obj;

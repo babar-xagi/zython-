@@ -41,7 +41,9 @@ pub const TokenType = enum {
     // Literals
     int_lit,
     float_lit,
+    imag_lit,
     string_lit,
+    bytes_lit,
     fstring_lit,
     identifier,
 
@@ -91,6 +93,7 @@ pub const TokenType = enum {
     lbrace,
     rbrace,
     colon,
+    colon_equal,
     comma,
     dot,
     semicolon,
